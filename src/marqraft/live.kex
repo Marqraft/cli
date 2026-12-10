@@ -46,7 +46,6 @@ end
 serving Hub do
   slot connect(id: String, socket: Connection) -> Void do
     new.sockets = @sockets.put(id, socket)
-    return new
   end
 
   # An editor opens a page. The first one seeds the shared document and saves
@@ -68,7 +67,6 @@ serving Hub do
       end
       None => Void
     end
-    return new
   end
 
   foul slot relay(id: String, frame: Binary) -> Void do
@@ -81,7 +79,6 @@ serving Hub do
       let others = @pages.filter { |editor, edited| edited == page && editor != id }.keys
       others.each { |other| @sockets.get(other).map { |socket| deliver(socket, BinaryMessage(frame)) } }
     end
-    return new
   end
 
   # An editor closes its page or disconnects: the page's saver role passes
@@ -100,12 +97,10 @@ serving Hub do
       new.savers = @savers.put(page, successor)
       new.sockets.get(successor).map { |socket| deliver(socket, Text("{\"type\":\"saver\"}")) }
     end
-    return new
   end
 
   foul slot broadcast(text: String) -> Void do
     new.sockets = @sockets.filter { |_, socket| deliver(socket, Text(text)) }
-    return new
   end
 end
 
@@ -136,7 +131,7 @@ foul serveEditor(hub: Server<Hub>, socket: Connection) -> Void do
       Error(_) => break
     end
   end
-  hub.disconnect(id)
+  let _ = hub.disconnect(id)
 end
 
 # The loaded site of one project, shared by every request process.

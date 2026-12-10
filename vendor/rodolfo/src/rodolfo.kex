@@ -24,7 +24,8 @@
 # The reply records live in +Rodolfo.Response+ and the escaping in
 # +Rodolfo.Markup+; both are re-exported here, so one `using Rodolfo` brings
 # the whole DSL — the verbs, `Response.*`, and the ``html$`` and ``rawHTML$``
-# tags.
+# tags. Files on disk are served by +sendFile+ and +publicFolder+, whose work
+# is in +Rodolfo.Static+.
 module Rodolfo
 
 # `Response` below is Rodolfo's own — the reply a route block returns — so
@@ -35,10 +36,12 @@ module Rodolfo
 # [Message, Text, BinaryMessage, CloseMessage]`.
 using Net.HTTP, only: [Request, Context, Headers, Route, Server, ServerOptions]
 using Net.HTTP.WebSocket, only: [WebSocket, Connection, Handshake, Upgrade, Accept, Reject]
+using Net, only: [NetError]
 using Net.Socket
 using URI, only: [URI, Form]
 using Rodolfo.Markup
 using Rodolfo.Response
+using Rodolfo.Static
 
 # Markup that is already escaped — see +Rodolfo.Markup+.
 type Safe = Rodolfo.Markup.Safe
@@ -130,7 +133,7 @@ let redirectTo(location, Permanent) = Response.Redirect { status: 308, location 
 # application imports.
 record Context do
   request : Request<Binary>
-  context : Context
+  context : Net.HTTP.Context
 end
 
 make Context do
@@ -183,6 +186,138 @@ make Context do
   # @return [[(String, String?)]] the decoded fields, in order
   formFields :> [(String, String?)]
   let formFields = decodedFields(@request.body.to(String).or(""))
+
+  # Returns a cookie the browser sent, or +None+ when it sent no such name.
+  #
+  # Reads every +Cookie+ header; the first pair carrying +name+ wins.
+  #
+  # @param name [String] the cookie to read
+  # @return [String?] its value, exactly as the browser sent it
+  #
+  # @example
+  #   let session = env.cookie("session").or("")
+  cookie :> String -> String?
+  let cookie(name) do
+    let pairs = @request.headers.getAll("Cookie").into { |line| line.split(";") }
+    pairs
+      .map { |pair| pair.trim }
+      .find { |pair| pair.startsWith?("${name}=") }
+      .map { |pair| pair.drop(name.length + 1) }
+  end
+
+  # Whether the request reached the application over HTTPS: directly, or
+  # through a proxy that says so with +X-Forwarded-Proto: https+.
+  #
+  # +withCookie+ reads it to mark a cookie +Secure+.
+  #
+  # @return [Bool] true for an HTTPS request
+  secure? :> Bool
+  let secure? do
+    let forwarded = @request.headers.get("X-Forwarded-Proto").or("").split(",").first.or("").trim.lowerCase
+    forwarded == "https" || @request.target.string.lowerCase.startsWith?("https:")
+  end
+
+  # Whether the request came from a page of this same site.
+  #
+  # A browser names the page a request comes from in +Origin+ (or, failing
+  # that, +Referer+); this compares that page's host and port with the
+  # request's own +Host+. A request carrying neither is let through: browsers
+  # send +Origin+ with every cross-site form POST and WebSocket handshake, and
+  # a client that sends neither (+curl+, another server) is not a browser a
+  # forged form could ride on. An +Origin+ of +null+ (a sandboxed frame, a
+  # +file:+ page) is not this site.
+  #
+  # +Plug.sameOrigin+ applies it to state-changing requests. A +ws+ route
+  # takes no part in the plug stack, so its handler checks it instead.
+  #
+  # @return [Bool] true unless the request names a page of another site
+  #
+  # @example A ws route turning away a handshake from another site
+  #   ws "/chat" do |env, socket|
+  #     if !env.sameOrigin?
+  #       socket.close
+  #     else
+  #       ...
+  #     end
+  #   end
+  sameOrigin? :> Bool
+  let sameOrigin? do
+    let host = @request.headers.get("Host").or("").trim.lowerCase
+    match @request.headers.get("Origin").or(@request.headers.get("Referer").or("")).trim do
+      "" => true
+      page => !host.empty? && authority(page) == Just(host)
+    end
+  end
+end
+
+# A cookie for +withCookie+ to set on a reply.
+#
+# The defaults are the safe ones: +HttpOnly+ keeps it from page scripts,
+# +SameSite=Lax+ keeps it off cross-site POSTs, and +Path=/+ sends it to
+# every route. +Secure+ is added whenever the request came over HTTPS (see
+# +Context#secure?+); set +secure?+ to require it regardless. +maxAge+ is in
+# seconds; +None+ makes a cookie that ends with the browser session.
+#
+# @example A cookie for thirty days
+#   Cookie { name: "session", value: token, maxAge: Just(30 * 24 * 60 * 60) }
+record Cookie do
+  name : String
+  value : String
+  path : String = "/"
+  domain : String = ""
+  maxAge : Integer? = None
+  httpOnly? : Bool = true
+  sameSite : String = "Lax"
+  secure? : Bool = false
+end
+
+# Sets a cookie on any reply, adding a +Set-Cookie+ header.
+#
+# A bare +String+ or +Safe+ reply becomes the +Response.Text+ or
+# +Response.HTML+ it stood for, so it can carry the header. The cookie's name
+# must be an HTTP token and its value plain cookie text (no spaces, quotes,
+# commas, semicolons or backslashes): encode anything else, as base64 or hex,
+# before setting it.
+#
+# @param env [Context] the request, which decides +Secure+
+# @param reply [Reply] the reply to add the cookie to
+# @param cookie [Cookie] the cookie
+# @return [Result<Reply, String>] the reply with its +Set-Cookie+ header, or why the cookie cannot be sent
+#
+# @example Signing in: set the cookie on the redirect
+#   post "/signin" do |env|
+#     withCookie(env, redirectTo("/"), Cookie { name: "session", value: token }).try
+#   end
+withCookie : Context -> Reply -> Cookie -> Result<Reply, String>
+let withCookie(env, reply, cookie) do
+  if !cookieName?(cookie.name)
+    return Error("`${cookie.name}` is not a cookie name: use letters, digits and !#$%&'*+-.^_`|~")
+  end
+  if !cookieValue?(cookie.value)
+    return Error("the value of cookie `${cookie.name}` holds a character a cookie cannot carry: encode it first")
+  end
+  withHeader(reply, "Set-Cookie", setCookieLine(cookie, cookie.secure? || env.secure?))
+end
+
+# Tells the browser to drop a cookie: the same name and path, already
+# expired.
+#
+# @param env [Context] the request, which decides +Secure+
+# @param reply [Reply] the reply to add the expiry to
+# @param name [String] the cookie to drop
+# @param path [String] the path it was set with, +/+ unless it was set elsewhere
+# @return [Result<Reply, String>] the reply with its +Set-Cookie+ header, or why it cannot be sent
+#
+# @example Signing out
+#   post "/signout" do |env|
+#     withoutCookie(env, redirectTo("/"), "session").try
+#   end
+withoutCookie : Context -> Reply -> String -> Result<Reply, String>
+let withoutCookie(env, reply, name) = withoutCookie(env, reply, name, "/")
+
+withoutCookie : Context -> Reply -> String -> String -> Result<Reply, String>
+let withoutCookie(env, reply, name, path) do
+  withCookie(env, reply, Cookie { name: name, value: "", path: path, maxAge: Just(0) })
 end
 
 # Everything a route block may return.
@@ -202,6 +337,24 @@ type Reply = String
 
 # A route block: the request environment in, a reply out.
 type Handler = Context -> Reply
+
+# Everything a route block may finish with: a +Reply+, or one that did not
+# come about. A block that uses `.try` gives a +Result+ or an +Optional+
+# rather than a bare +Reply+, and the route answers it for you:
+#
+# - +Ok(reply)+ and +Just(reply)+ send +reply+;
+# - +Error(reason)+ is logged and answered 500, like any other application
+#   bug;
+# - +None+ is answered 404, so a lookup that comes up empty
+#   (`Book.find(env.param("id").try).try`) is a missing page.
+#
+# Plugs never see an +Outcome+: by the time a plug calls the handler it
+# wraps, the failure is already the 500 or 404 +Reply+.
+type Outcome = Reply | Result<Reply, Any> | Reply?
+
+# What a route declaration takes: a +Handler+, or a block that may fail
+# (see +Outcome+).
+type Action = Context -> Outcome
 
 # A composable request/response wrapper. A plug receives the handler it
 # wraps (everything declared after it in its own scope, and every route
@@ -242,7 +395,7 @@ type Plug = Handler -> Handler
 record Definition do
   method : String
   path : String
-  handler : Handler
+  handler : Action
 end
 
 # A WebSocket route block: the request environment the handshake arrived
@@ -284,7 +437,7 @@ record Flat do
   method : String
   path : String
   plugs : [Plug]
-  handler : Handler
+  handler : Action
 end
 
 # Declares a route for any HTTP method.
@@ -294,102 +447,208 @@ end
 #
 # @param method [String] the HTTP method, uppercase
 # @param path [String] the route path, with +:name+ captures
-# @param handler [Handler] the route block
+# @param handler [Action] the route block
 # @return [Entry] the declaration
 #
 # @example
 #   route "PROPFIND", "/files" do Response.Empty {} end
-route : String -> String -> Handler -> Entry
-let route(method, path, handler) = Definition {
+route : String -> String -> Action -> Entry
+let route(method, path, action) = Definition {
   method: method,
   path: path,
-  handler: handler
+  handler: action
 }
 
 # The same declaration, for a route block that ignores the request entirely
-# — `Block<Reply>` (no `|_|`) rather than `Handler` (`|_|` mandatory).
-route : String -> String -> Block<Reply> -> Entry
+# — `Block<Outcome>` (no `|_|`) rather than `Action` (`|_|` mandatory).
+route : String -> String -> Block<Outcome> -> Entry
 let route(method, path, block) = route(method, path, do |_| block() end)
 
 # Declares a +GET+ route.
 #
 # @param path [String] the route path, with +:name+ captures
-# @param handler [Handler] the route block
+# @param handler [Action] the route block
 # @return [Entry] the declaration
 #
 # @example
 #   get "/hello/:name" do |env| "Hello, ${env.param("name").try}!" end
-get : String -> Handler -> Entry
+get : String -> Action -> Entry
 let get(path, handler) = route("GET", path, handler)
 
-get : String -> Block<Reply> -> Entry
+get : String -> Block<Outcome> -> Entry
 let get(path, block) = route("GET", path, block)
 
 # Declares a +POST+ route.
 #
 # @param path [String] the route path
-# @param handler [Handler] the route block
+# @param handler [Action] the route block
 # @return [Entry] the declaration
-post : String -> Handler -> Entry
+post : String -> Action -> Entry
 let post(path, handler) = route("POST", path, handler)
 
-post : String -> Block<Reply> -> Entry
+post : String -> Block<Outcome> -> Entry
 let post(path, block) = route("POST", path, block)
 
 # Declares a +PUT+ route.
 #
 # @param path [String] the route path
-# @param handler [Handler] the route block
+# @param handler [Action] the route block
 # @return [Entry] the declaration
-put : String -> Handler -> Entry
+put : String -> Action -> Entry
 let put(path, handler) = route("PUT", path, handler)
 
-put : String -> Block<Reply> -> Entry
+put : String -> Block<Outcome> -> Entry
 let put(path, block) = route("PUT", path, block)
 
 # Declares a +PATCH+ route.
 #
 # @param path [String] the route path
-# @param handler [Handler] the route block
+# @param handler [Action] the route block
 # @return [Entry] the declaration
-patch : String -> Handler -> Entry
+patch : String -> Action -> Entry
 let patch(path, handler) = route("PATCH", path, handler)
 
-patch : String -> Block<Reply> -> Entry
+patch : String -> Block<Outcome> -> Entry
 let patch(path, block) = route("PATCH", path, block)
 
 # Declares a +DELETE+ route.
 #
 # @param path [String] the route path
-# @param handler [Handler] the route block
+# @param handler [Action] the route block
 # @return [Entry] the declaration
-delete : String -> Handler -> Entry
+delete : String -> Action -> Entry
 let delete(path, handler) = route("DELETE", path, handler)
 
-delete : String -> Block<Reply> -> Entry
+delete : String -> Block<Outcome> -> Entry
 let delete(path, block) = route("DELETE", path, block)
 
 # Declares a +HEAD+ route.
 #
 # @param path [String] the route path
-# @param handler [Handler] the route block
+# @param handler [Action] the route block
 # @return [Entry] the declaration
-head : String -> Handler -> Entry
+head : String -> Action -> Entry
 let head(path, handler) = route("HEAD", path, handler)
 
-head : String -> Block<Reply> -> Entry
+head : String -> Block<Outcome> -> Entry
 let head(path, block) = route("HEAD", path, block)
 
 # Declares an +OPTIONS+ route.
 #
 # @param path [String] the route path
-# @param handler [Handler] the route block
+# @param handler [Action] the route block
 # @return [Entry] the declaration
-options : String -> Handler -> Entry
+options : String -> Action -> Entry
 let options(path, handler) = route("OPTIONS", path, handler)
 
-options : String -> Block<Reply> -> Entry
+options : String -> Block<Outcome> -> Entry
 let options(path, block) = route("OPTIONS", path, block)
+
+# Sends one file from disk, its +Content-Type+ taken from the extension (see
+# +Rodolfo.Static.mimeType+). A path that is missing, or is not a regular
+# file, answers 404.
+#
+# The file goes out with an +ETag+ and a +Last-Modified+, and a request whose
+# +If-None-Match+ or +If-Modified-Since+ shows the browser already has it is
+# answered 304 with no body.
+#
+# The path is the application's own, so nothing confines it — never build it
+# from request input. To serve whatever a request names inside a directory,
+# use +publicFolder+, or the three-argument form below.
+#
+# @param env [Context] the request being answered
+# @param path [String] the file to send, relative to the working directory
+#   unless absolute
+# @return [Reply] the file, a 404, or a 304
+#
+# @example
+#   get "/favicon.ico" do |env| sendFile(env, "assets/favicon.ico") end
+sendFile : Context -> String -> Reply
+foul sendFile(env, path) = Rodolfo.Static.file(env.request, path, Headers.empty)
+
+# Sends the file a request names inside a directory: +path+ is resolved
+# beneath +from+ and refused with a 404 when it leads anywhere else, through
+# a +..+ segment or a symlink alike. This is the form for a path that came
+# from the request — a route capture, a query field — when the directory is
+# only known per request, which +publicFolder+ cannot express.
+#
+# @param env [Context] the request being answered
+# @param path [String] the requested path beneath +from+, untrusted
+# @param from [String] the directory the file must be inside
+# @return [Reply] the file, a 404, or a 304
+#
+# @example Serving the assets of whichever theme is active
+#   get "/_theme/*path" do |env|
+#     sendFile(env, env.param("path").try, from: activeTheme().directory)
+#   end
+sendFile : Context -> String -> String -> Reply
+foul sendFile(env, path, from: String) do
+  Rodolfo.Static.within(env.request, from, path, Headers.empty)
+end
+
+# The same, with headers of your own on the file — a +Cache-Control+, most
+# often. Yours win over the +ETag+ and +Last-Modified+ this would send.
+#
+# @param env [Context] the request being answered
+# @param path [String] the requested path beneath +from+, untrusted
+# @param from [String] the directory the file must be inside
+# @param headers [Headers] sent with the file, and with a 304
+# @return [Reply] the file, a 404, or a 304
+#
+# @example Theme assets the browser must not keep
+#   get "/_theme/*path" do |env|
+#     sendFile(env, env.param("path").try, from: theme.directory, headers: noStore)
+#   end
+sendFile : Context -> String -> String -> Headers -> Reply
+foul sendFile(env, path, from: String, headers: Headers) do
+  Rodolfo.Static.within(env.request, from, path, headers)
+end
+
+# Serves every file in a directory, at the paths they have inside it:
+# +publicFolder("public")+ answers +GET /css/site.css+ with
+# +public/css/site.css+. Inside a +scope+ the directory is served beneath the
+# scope's prefix, and the scope's plugs apply.
+#
+# Each file is sent as +sendFile+ sends one — content type from the
+# extension, +ETag+ and +Last-Modified+, 304 for a fresh copy — and a request
+# is answered 404 when it names no regular file or a path outside the
+# directory, whether it gets there by +..+ or by a symlink. A directory has
+# no index page and no listing.
+#
+# It is a catch-all +GET+ route, and the first route that matches a request
+# wins, so declare it after the routes that share its prefix — a request it
+# matches is not passed on to a later route when the file is missing.
+#
+# @param directory [String] the directory to serve, relative to the working
+#   directory unless absolute
+# @return [Entry] the declaration
+#
+# @example Serving +public/+ at the root, after the application's own routes
+#   Rodolfo.router do
+#     get "/" do "home" end
+#     publicFolder("public")
+#   end
+#
+# @example Serving it beneath a prefix
+#   scope "/assets" do
+#     publicFolder("public")
+#   end
+publicFolder : String -> Entry
+foul publicFolder(directory) = publicFolder(directory, Headers.empty)
+
+# The same, with headers sent on every file served — what Sinatra calls
+# +static_cache_control+ and Kemal +static_headers+.
+#
+# @param directory [String] the directory to serve
+# @param headers [Headers] sent with every file, and with a 304
+# @return [Entry] the declaration
+#
+# @example Letting browsers keep assets for an hour
+#   publicFolder("public", Net.HTTP.Headers.empty.add("Cache-Control", "public, max-age=3600").try)
+publicFolder : String -> Headers -> Entry
+foul publicFolder(directory, headers) = route("GET", "/*path", do |env|
+  Rodolfo.Static.within(env.request, directory, env.param("path").or(""), headers)
+end)
 
 # Declares a WebSocket route: any client that completes the RFC 6455
 # handshake at `path` is handed a live `Connection`, ready to `send` and
@@ -460,7 +719,6 @@ module Plug do
   # @return [Plug] the plug
   #
   # @example A plug that adds a header to every response it lets through
-  #   poweredBy : Rodolfo.Plug
   #   let poweredBy = Plug.around do |inner, env|
   #     match inner(env) do
   #       Response.Text { status, body, headers } =>
@@ -470,6 +728,31 @@ module Plug do
   #   end
   around : (Handler -> Context -> Reply) -> Rodolfo.Plug
   let around(body) = do |inner| do |env| body(inner, env) end end
+
+  # A plug that refuses a state-changing request from another site, the
+  # forged form a cookie would otherwise sign in for: a +POST+, +PUT+,
+  # +PATCH+ or +DELETE+ whose +Origin+ (or +Referer+) is not this site is
+  # answered +403 Forbidden+ before its route runs. Reads pass untouched.
+  #
+  # What counts as this site is +Context#sameOrigin?+'s rule. A +ws+ route
+  # takes no part in the plug stack; its handler checks
+  # +env.sameOrigin?+ itself.
+  #
+  # @return [Plug] the plug
+  #
+  # @example Every form in the application
+  #   Rodolfo.router do
+  #     plug(Plug.sameOrigin())
+  #     post "/books" do |env| ... end
+  #   end
+  let sameOrigin() -> Rodolfo.Plug = around do |inner, env|
+    let changes? = ["POST", "PUT", "PATCH", "DELETE"].contains?(env.request.method.upperCase)
+    if changes? && !env.sameOrigin?
+      Response.Text { status: 403, body: "Forbidden: this request came from another site" }
+    else
+      inner(env)
+    end
+  end
 end
 
 # Groups declarations under a path prefix and, if it has any `plug` lines of
@@ -729,11 +1012,11 @@ private do
     method: method,
     path: path,
     handler: do |request, context|
-      let handler = wrapped(plugs, base)
-      respond(
-        handler(Context { request: request, context: context }),
-        "${method} ${path}"
-      )
+      let route = "${method} ${path}"
+      let handler = wrapped(plugs, do |env| settled(base(env), route) end)
+      guarded(route) do
+        respond(handler(Context { request: request, context: context }), route)
+      end
     end
   }
 
@@ -747,9 +1030,40 @@ private do
     path: path,
     handler: do |request, context|
       let env = Context { request: request, context: context }
-      WebSocket.upgrade(request, do |handshake| Accept(do |socket| handler(env, socket) end, Headers.empty, None) end)
+      WebSocket.upgrade(request, do |handshake|
+        Accept(do |socket| guardedSocket("WS ${path}") { handler(env, socket) } end, Headers.empty, None)
+      end)
     end
   }
+
+  # Runs a route and hands back its response, or, when the route raises
+  # rather than returning (a run-time error such as a division by zero or a
+  # `badarg`, three calls deep), logs what it raised and answers 500. A
+  # route that *returns* a failure is `settled`'s to log; this is the case
+  # that otherwise reached the client as a bare 500 with nothing on stderr
+  # (kexhq/rodolfo#27).
+  foul guarded(route: String, work: Block<Net.HTTP.Response<Binary>>) -> Net.HTTP.Response<Binary> do
+    work()
+  rescue |reason|
+    IO.printError("Rodolfo: ${route} raised: ${reason}")
+    Net.HTTP.Response.text(500, "Internal Server Error")
+  end
+
+  # The same for a `ws` handler, which has no response to answer with: the
+  # upgrade is long done, so what went wrong is logged and the connection
+  # ends. A handler that uses `.try` catches whatever is raised inside it,
+  # a run-time error included, and hands it back as an `Error` its `Void`
+  # type would otherwise let drop silently, so a returned `Error` is logged
+  # the way `settled` logs a route's; `rescue` takes a raise from a handler
+  # with no `.try` in it.
+  foul guardedSocket(route: String, work: Block<Any>) -> Void do
+    match work() do
+      Error(reason) => IO.printError("Rodolfo: ${route} failed: ${reason}")
+      _ => Void
+    end
+  rescue |reason|
+    IO.printError("Rodolfo: ${route} raised: ${reason}")
+  end
 
   # Wraps `handler` with `plugs`, first-declared outermost: the first plug's
   # own code runs first (and, for an around-style plug, last) and the last
@@ -757,6 +1071,25 @@ private do
   wrapped : [Plug] -> Handler -> Handler
   let wrapped([], handler) = handler
   let wrapped([p | rest], handler) = p(wrapped(rest, handler))
+
+  # The +Reply+ a route block's +Outcome+ stands for — see +Outcome+.
+  foul settled(outcome: Outcome, route: String) -> Reply = match outcome do
+    Ok(reply) => reply
+    Error(reason) => do
+      IO.printError("Rodolfo: ${route} failed: ${reason}")
+      Rodolfo.Response.Text { status: 500, body: "Internal Server Error" }
+    end
+    Just(reply) => reply
+    None => Rodolfo.Response.Text { status: 404, body: "Not Found" }
+    text: String => text
+    markup: Rodolfo.Markup.Safe => markup
+    json: Rodolfo.Response.JSON => json
+    plain: Rodolfo.Response.Text => plain
+    page: Rodolfo.Response.HTML => page
+    raw: Rodolfo.Response.Raw => raw
+    empty: Rodolfo.Response.Empty => empty
+    redirect: Rodolfo.Response.Redirect => redirect
+  end
 
   # Turns whatever the route block returned into an HTTP response.
   #
@@ -814,4 +1147,63 @@ private do
   # carrying a line break, instead of writing an injectable message.
   appended : Headers -> String -> String -> Result<Headers, NetError>
   let appended(headers, name, value) = Headers.from([...headers.entries, (name, value)])
+
+  # The host and port a page's address names, lowercased: what a +Host+
+  # header carries for that page's site. +None+ for an address without one,
+  # such as +null+.
+  authority : String -> String?
+  let authority(address) do
+    match address.indexOf("://") do
+      Just(at) => do
+        let rest = address.drop(at + 3)
+        let host = rest.split("/").first.or("").lowerCase
+        host.empty? then None else Just(host)
+      end
+      None => None
+    end
+  end
+
+  # An HTTP token (RFC 9110 5.6.2): what a cookie name must be.
+  cookieName? : String -> Bool
+  let cookieName?(name) do
+    let allowed = "!#$%&'*+-.^_`|~"
+    !name.empty? && name.chars.all? { |c| (c.codepoint < 128 && (c.alpha? || c.digit?)) || allowed.contains?(c.string) }
+  end
+
+  # Plain cookie text (RFC 6265 4.1.1's cookie-octet): no control
+  # characters, spaces, quotes, commas, semicolons or backslashes.
+  cookieValue? : String -> Bool
+  let cookieValue?(value) do
+    value.chars.all? { |c| c.codepoint > 32 && c.codepoint < 127 && !"\",;\\".contains?(c.string) }
+  end
+
+  # The +Set-Cookie+ line for a cookie.
+  setCookieLine : Cookie -> Bool -> String
+  let setCookieLine(cookie, secure?) do
+    let parts = ["${cookie.name}=${cookie.value}", "Path=${cookie.path}"]
+    let domain = cookie.domain.empty? then [] else ["Domain=${cookie.domain}"]
+    let age = cookie.maxAge.map { |seconds| ["Max-Age=${seconds}"] }.or([])
+    let http = cookie.httpOnly? then ["HttpOnly"] else []
+    let site = cookie.sameSite.empty? then [] else ["SameSite=${cookie.sameSite}"]
+    # A browser drops a SameSite=None cookie that is not also Secure.
+    let tls = (secure? || cookie.sameSite == "None") then ["Secure"] else []
+    [...parts, ...domain, ...age, ...http, ...site, ...tls].join("; ")
+  end
+
+  # A reply with one more header. A bare String or Safe becomes the
+  # Response.Text or Response.HTML it stood for, so it has headers to carry.
+  withHeader : Reply -> String -> String -> Result<Reply, String>
+  let withHeader(reply, name, value) do
+    let added = do |headers| headers.add(name, value).mapError { |reason| "${reason}" } end
+    match reply do
+      Rodolfo.Response.JSON { status, body, headers } => Ok(Rodolfo.Response.JSON { status: status, body: body, headers: added(headers).try })
+      Rodolfo.Response.Text { status, body, headers } => Ok(Rodolfo.Response.Text { status: status, body: body, headers: added(headers).try })
+      Rodolfo.Response.HTML { status, body, headers } => Ok(Rodolfo.Response.HTML { status: status, body: body, headers: added(headers).try })
+      Rodolfo.Response.Raw { status, body, contentType, headers } => Ok(Rodolfo.Response.Raw { status: status, body: body, contentType: contentType, headers: added(headers).try })
+      Rodolfo.Response.Empty { status, headers } => Ok(Rodolfo.Response.Empty { status: status, headers: added(headers).try })
+      Rodolfo.Response.Redirect { status, location, headers } => Ok(Rodolfo.Response.Redirect { status: status, location: location, headers: added(headers).try })
+      Rodolfo.Markup.Safe { markup } => Ok(Rodolfo.Response.HTML { body: markup, headers: added(Headers.empty).try })
+      text: String => Ok(Rodolfo.Response.Text { body: text, headers: added(Headers.empty).try })
+    end
+  end
 end

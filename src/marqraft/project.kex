@@ -60,8 +60,8 @@ let pageGenerated?(page: Page) -> Bool = page.generated?
 
 foul loadPages(root: String, files: [String], pages: [Page]) -> [Page] or! String do
   return Ok(pages) if files.empty?
-  let file = files.first.try
-  let source = FS.File.read(Marqraft.Store.safePath(root, file).try).try
+  let file = files.first.to(Result, "no files left").try
+  let source = FS.File.read(Marqraft.Store.safePath(root, file).try).mapError(&.message).try
   let page = Marqraft.Document.parse(source, file).try
   return Error("duplicate page identity: ${page.id}") if pages.any? { |other| other.id == page.id }
   return Error("URL collision: ${page.path}") if pages.any? { |other| other.path.lowerCase == page.path.lowerCase }

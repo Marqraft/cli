@@ -75,7 +75,7 @@ foul start(directory: String, port: Integer) -> Void or! String do
   # without IPv6 still serves on 127.0.0.1.
   let ipv6 = router.background("::1", port)
   IO.printError("marq: IPv6 loopback unavailable; use http://127.0.0.1:${port}\n") if !ipv6.ok?
-  router.start("127.0.0.1", port).try
+  router.start("127.0.0.1", port).mapError(&.message).try
   return Ok(())
 end
 

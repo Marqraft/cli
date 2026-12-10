@@ -24,7 +24,7 @@ end
 
 foul parseNodes(items: [Any], nodes: [NavNode]) -> [NavNode] or! String do
   return Ok(nodes) if items.empty?
-  let item = Marqraft.Data.object(items.first.try).try
+  let item = Marqraft.Data.object(items.first.to(Result, "no items left").try).try
   let children = parseTree(item.get("children").or([])).try
   let node = NavNode { id: Marqraft.Data.text(item, "id", ""), children, listed?: Marqraft.Data.flag(item, "listed", true) }
   return parseNodes(items.drop(1), nodes + [node])
@@ -85,7 +85,7 @@ end
 foul generatedCollections(site: Site) -> [Any] do
   let ids = generatedIds(site)
   let tops = site.navigation.map { |node| node.id }.filter { |id| ids.contains?(id) }
-  let found = tops.collect { |id| site.pages.find { |item| pageId(item) == id } }
+  let found = tops.filterMap { |id| site.pages.find { |item| pageId(item) == id } }
   return found.map do |item|
     let entry: Any = { "id": pageId(item), "title": pageTitle(item), "path": pagePath(item) }
     entry
@@ -98,7 +98,7 @@ end
 
 let validateNavigation(nodes: [NavNode], pages: [Page], seen: [String]) -> [String] or! String do
   return Ok(seen) if nodes.empty?
-  let node = nodes.first.try
+  let node = nodes.first.to(Result, "no nodes left").try
   let id = node.id
   return Error("navigation has an unknown or repeated page: ${id}") if seen.contains?(id) || !pages.any? { |page| pageId(page) == id }
   return Error("navigation cannot include a generated page: ${id}") if pages.any? { |page| pageId(page) == id && pageGenerated?(page) }
@@ -143,7 +143,7 @@ end
 foul updateNavigation(root: String, revision: String, nodes: [NavNode]) -> String or! String do
   let site = Marqraft.Project.load(root).try
   let file = Marqraft.Store.safePath(root, ".marqraft/navigation.json").try
-  return Error("conflict: navigation changed on disk") if Digest.sha256(FS.File.read(file).try) != revision
+  return Error("conflict: navigation changed on disk") if Digest.sha256(FS.File.read(file).mapError(&.message).try) != revision
   validateNavigation(nodes, site.pages, []).try
   let source = saveTree(root, nodes, homeId(site.pages)).try
   return Ok(Digest.sha256(source))

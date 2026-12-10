@@ -91,7 +91,10 @@ end
 
 let reservedUpload(uploads: [SiteOutput]) -> Void or! String do
   let reserved = uploads.find { |upload| upload.dest.startsWith?("__marqraft/") || upload.dest.startsWith?("_theme/") }
-  return reserved.set? then Error("upload uses a reserved path: ${reserved.try.dest}") else Ok(())
+  if let Just(upload) = reserved
+    return Error("upload uses a reserved path: ${upload.dest}")
+  end
+  Ok(())
 end
 
 let searchOf(site: Site) -> [SiteOutput] do
@@ -110,7 +113,7 @@ end
 # rendered from.
 foul mountedOf(site: Site, mounts: [Mount], outputs: [SiteOutput]) -> [SiteOutput] or! String do
   return Ok(outputs) if mounts.empty?
-  let mount = mounts.first.try
+  let mount = mounts.first.to(Result, "no mounts left").try
   if !mount.file.empty?
     return mountedOf(site, mounts.drop(1), outputs + [SiteOutput { dest: mount.url.drop(1), kind: "file", source: mount.file, label: "mounted file" }])
   end
@@ -123,7 +126,7 @@ end
 
 let unique(outputs: [SiteOutput], seen: [SiteOutput]) -> Void or! String do
   return Ok(()) if outputs.empty?
-  let output = outputs.first.try
+  let output = outputs.first.to(Result, "no outputs left").try
   match seen.find { |other| other.dest == output.dest } do
     Just(other) => Error("${output.label} collides with ${other.label}: ${output.dest}")
     None => unique(outputs.drop(1), seen + [output])

@@ -83,7 +83,7 @@ foul render(site: Site, page: Page, authoring?: Bool) -> String or! String do
   let links = navigation(site, Marqraft.Navigation.visible(site.navigation, page.id), authoring?, page.id)
   # A collection is a top-level navigation entry; its nested pages are its members.
   let collectionNode = Marqraft.Navigation.collectionOf(site.navigation, page.id)
-  let collectionNodes = collectionNode.set? then [collectionNode.try] else []
+  let collectionNodes = collectionNode.map { |found| [found] }.or([])
   let collectionId = collectionNodes.map { |node| node.id }.first.or("")
   let collectionPage = site.pages.find { |item| item.id == collectionId }
   let collectionTitle = match collectionPage do
@@ -242,7 +242,7 @@ end
 # Theme CSS reads settings as --marq-<name> custom properties; values are
 # validated against the theme's settings schema before they reach CSS.
 foul stylesheet(site: Site, settings: {String: Any}) -> String or! String do
-  let css = FS.File.read(Marqraft.Store.safePath(site.root, site.themeDir + "/style.css").try).try
+  let css = FS.File.read(Marqraft.Store.safePath(site.root, site.themeDir + "/style.css").try).mapError(&.message).try
   let fields = Marqraft.Data.list(site.theme.get("settings").or([])).or([])
   let variables = fields.map { |field| cssVariable(field, settings) }.join("")
   return Ok(css + "\n:root{${variables}}")
@@ -446,7 +446,7 @@ end
 
 foul template(root: String, relative: String, context: {String: Any}) -> String or! String do
   let source = Marqraft.Store.safePath(root, relative).try
-  let digest = Digest.sha256(compilerVersion() + "\n" + FS.File.read(source).try).take(24)
+  let digest = Digest.sha256(compilerVersion() + "\n" + FS.File.read(source).mapError(&.message).try).take(24)
   let renderer = loadTemplate(root, source, digest).try
   # An exception in the template comes back as an Error, not a crash.
   let rendered = match renderer.call(:render, [context]) do
@@ -482,7 +482,9 @@ end
 foul loadTemplate(root: String, source: String, digest: String) -> Kex.LoadedModule or! String do
   let cached: Process.Shared<Kex.LoadedModule> = Process.Shared.named("marqraft_template:${digest}")
   let loaded: Kex.LoadedModule? = cached.get
-  return Ok(loaded.try) if loaded.set?
+  if let Just(hit) = loaded
+    return Ok(hit)
+  end
   let directory = ".marqraft/cache/templates-v1/${digest}"
   let cache = root + "/" + directory
   let file = templateFile(digest)

@@ -70,7 +70,7 @@ foul editorBlock(root: String, block: Any) -> {String: Any} or! String do
     values.put(Marqraft.Data.text(field, "name", ""), Marqraft.Data.text(field, "default", ""))
   end
   let themeDir = Marqraft.Data.text(definition, "themeDir", "theme")
-  let source = FS.File.read(Marqraft.Store.safePath(root, themeDir + "/" + template).try).try
+  let source = FS.File.read(Marqraft.Store.safePath(root, themeDir + "/" + template).try).mapError(&.message).try
   let key = Digest.sha256(source + JSON.stringify(definition))
   let cache = ".marqraft/cache/block-${key}.html"
   let html = match FS.File.read(root + "/" + cache) do

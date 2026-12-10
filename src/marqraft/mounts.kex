@@ -42,7 +42,7 @@ end
 
 foul loadMounts(root: String, themeDir: String, entries: [Any], pages: [Page]) -> [Mount] or! String do
   return Ok([]) if entries.empty?
-  let entry = Marqraft.Data.object(entries.first.try).try
+  let entry = Marqraft.Data.object(entries.first.to(Result, "no entries left").try).try
   let path = Marqraft.Data.text(entry, "path", "")
   let file = Marqraft.Data.text(entry, "file", "")
   let mount = if file != ""
@@ -251,7 +251,7 @@ end
 
 let checkUniquePages(pages: [Page], ids: [String], paths: [String]) -> Void or! String do
   return Ok(()) if pages.empty?
-  let head = pages.first.try
+  let head = pages.first.to(Result, "no pages left").try
   return Error("duplicate page identity: ${pageId(head)}") if ids.contains?(pageId(head))
   return Error("URL collision: ${pagePath(head)}") if paths.contains?(pagePath(head).lowerCase)
   return checkUniquePages(pages.drop(1), ids + [pageId(head)], paths + [pagePath(head).lowerCase])
@@ -335,7 +335,7 @@ end
 
 foul readPages(root: String, mounts: [Mount], groups: [MountPages]) -> [MountPages] or! String do
   return Ok(groups) if mounts.empty?
-  let mount = mounts.first.try
+  let mount = mounts.first.to(Result, "no mounts left").try
   let suffix = fragments?(mount) then ".page.json" else ".md"
   let names = Marqraft.Store.files(root, mount.dir).try.filter { |name| name.endsWith?(suffix) && !name.drop(mount.dir.count + 1).split("/").any? { |part| part.startsWith?(".") } }.sort
   # Collected as Results and checked here: `.try` inside the block would
@@ -358,7 +358,7 @@ foul rawPage(root: String, mount: Mount, name: String) -> Page or! String do
   return Error("generated file has an invalid path segment: ${name}") if !parts.all? { |part| Marqraft.Document.pathSegment?(part) }
   let url = "/" + (urlSegments(mount.url) + parts).join("/") + "/"
   return Error("generated file has an invalid URL: ${name}") if !Marqraft.Document.urlPath?(url)
-  let source = FS.File.read(Marqraft.Store.safePath(root, name).try).try
+  let source = FS.File.read(Marqraft.Store.safePath(root, name).try).mapError(&.message).try
   let lines = dropFrontmatter(source.replace("\r\n", "\n").split("\n"))
   let stripped = dropWhileBlank(lines)
   let firstLine = stripped.first.or("")
@@ -386,7 +386,7 @@ foul fragmentPage(root: String, mount: Mount, name: String) -> Page or! String d
   return Error("${name}: path ${url} is not inside the mount ${mount.url}") if !url.startsWith?(mount.url) || !Marqraft.Document.urlPath?(url)
   let bodyName = Marqraft.Data.text(sidecar, "body", "")
   return Error("${name}: body must name a sibling file") if bodyName.empty? || bodyName.contains?("/")
-  let html = FS.File.read(Marqraft.Store.safePath(root, fragmentBody(name, bodyName)).try).try
+  let html = FS.File.read(Marqraft.Store.safePath(root, fragmentBody(name, bodyName)).try).mapError(&.message).try
   let template = Marqraft.Data.text(sidecar, "template", mount.template)
   return Error("${name}: invalid template ${template}") if !Marqraft.Document.slug?(template)
   let page = generatedPage(name, pathId(url), Marqraft.Data.text(sidecar, "title", url), url, template, "", Marqraft.Data.encode(sidecar))
@@ -412,7 +412,7 @@ end
 
 foul allOkLoop(results: [Page or! String], values: [Page]) -> [Page] or! String do
   return Ok(values) if results.empty?
-  match results.first.try do
+  match results.first.to(Result, "no results left").try do
     Error(message) => Error(message)
     Ok(value) => allOkLoop(results.drop(1), values + [value])
   end

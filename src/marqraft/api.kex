@@ -12,8 +12,8 @@ record Workspace do
 end
 
 serving Workspace do
-  foul slot invoke(action: String, payload: String) -> Reply<ReplyData> do
-    return { reply: Marqraft.API.processRequest(@root, action, payload) }
+  foul slot invoke(action: String, payload: String) -> ReplyData do
+    Marqraft.API.processRequest(@root, action, payload)
   end
 end
 
@@ -119,8 +119,7 @@ foul blockPreview(root: String, data: {String: Any}) -> {String: Any} or! String
   let blockId = Marqraft.Data.text(data, "id", "")
   let blocks = Marqraft.Data.list(site.theme.get("blocks").or([])).try
   let found = blocks.find { |item| Marqraft.Data.text(item, "id", "") == blockId }
-  return Error("unknown block: ${blockId}") if !found.set?
-  let definition = found.try
+  let definition = found.to(Result, "unknown block: ${blockId}").try
   let fields = Marqraft.Data.list(Marqraft.Data.object(definition).try.get("settings").or([])).try
   let settings = Marqraft.Data.object(data.get("settings").or({})).try
   Marqraft.API.validateSettings(settings, fields).try
@@ -133,8 +132,8 @@ foul runOperation(root: String, data: {String: Any}) -> {String: Any} or! String
   let id = Marqraft.Data.text(data, "id", "")
   let operations = Marqraft.Data.list(site.theme.get("operations").or([])).try
   let found = operations.find { |item| Marqraft.Data.text(item, "id", "") == id }
-  return Error("unknown operation: ${id}") if !found.set?
-  let kind = Marqraft.Data.text(found.try, "kind", "")
+  let definition = found.to(Result, "unknown operation: ${id}").try
+  let kind = Marqraft.Data.text(definition, "kind", "")
   let input = Marqraft.Data.object(data.get("input").or({})).try
   return operation(root, kind, input)
 end
@@ -167,7 +166,7 @@ end
 
 foul updateSettings(root: String, data: {String: Any}) -> {String: Any} or! String do
   let site = Marqraft.Project.load(root).try
-  let source = FS.File.read(root + "/marqraft.jsonc").try
+  let source = FS.File.read(root + "/marqraft.jsonc").mapError(&.message).try
   return Error("conflict: settings changed on disk") if Digest.sha256(source) != Marqraft.Data.text(data, "revision", "")
   let values = Marqraft.Data.object(data.get("settings").or({})).try
   let definitions = Marqraft.Data.list(site.theme.get("settings").or([])).try
@@ -189,11 +188,11 @@ end
 
 let checkSettings(entries: [(String, Any)], definitions: [Any]) -> Void or! String do
   return Ok(()) if entries.empty?
-  let (key, value) = entries.first.try
+  let (key, value) = entries.first.to(Result, "no settings to check").try
   let found = definitions.find { |item| Marqraft.Data.text(item, "name", "") == key }
-  return Error("unknown setting: ${key}") if !found.set?
+  let definition = found.to(Result, "unknown setting: ${key}").try
   return Error("setting values must be strings") if Type.of(value).name != "String"
-  let problem = settingError(found.try, key, "${value}")
+  let problem = settingError(definition, key, "${value}")
   return Error(problem) if problem != ""
   return checkSettings(entries.drop(1), definitions)
 end
@@ -229,7 +228,7 @@ foul upload(root: String, data: {String: Any}) -> {String: Any} or! String do
   return Error("supported images: png, jpg, jpeg, gif, webp") if ![".png", ".jpg", ".jpeg", ".gif", ".webp"].contains?(extension)
   let encoded = Marqraft.Data.text(data, "base64", "")
   return Error("image exceeds 8 MB") if encoded.count > 11200000
-  let bytes = Binary.fromBase64(encoded).try
+  let bytes = Binary.fromBase64(encoded).to(Result, "the image is not valid base64").try
   let site = Marqraft.Project.load(root).try
   let path = "public/${Marqraft.Project.uploadDirectory(site)}/${Marqraft.Store.identifier}${extension}"
   let target = Marqraft.Store.safePath(root, path).try
@@ -246,8 +245,8 @@ end
 
 foul metadata(root: String) -> {String: Any} or! String do
   let site = Marqraft.Live.site(root).try
-  let configSource = FS.File.read(root + "/marqraft.jsonc").try
-  let navSource = FS.File.read(root + "/.marqraft/navigation.json").try
+  let configSource = FS.File.read(root + "/marqraft.jsonc").mapError(&.message).try
+  let navSource = FS.File.read(root + "/.marqraft/navigation.json").mapError(&.message).try
   let menusSource = FS.File.read(root + "/.marqraft/menus.json").or("")
   let menus = Marqraft.Menus.menuMap(site, Marqraft.Menus.menuIds(site), Marqraft.Data.object(Marqraft.Data.decode("{}").try).try)
   let themeFiles = Marqraft.Store.files(root, site.themeDir).try

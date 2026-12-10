@@ -21,7 +21,7 @@ foul save(root: String, id: String, revision: String, source: String) -> Page or
   return Error("URL collision: ${pagePath(updated)}") if site.pages.any? { |item| item.id != id && pagePath(item).lowerCase == pagePath(updated).lowerCase }
   return Error("unknown page template: ${updated.template}") if updated.template != old.template && !pageTemplate?(site, updated.template)
   # Re-read immediately before replacement; HTTP serializes all local mutations.
-  return Error("conflict: document changed on disk") if Digest.sha256(FS.File.read(root + "/" + old.file).try) != revision
+  return Error("conflict: document changed on disk") if Digest.sha256(FS.File.read(root + "/" + old.file).mapError(&.message).try) != revision
   Marqraft.Store.write(root, old.file, source).try
   return Ok(updated)
 end
@@ -74,12 +74,10 @@ foul copyCollection(root: String, from: String, to: String, title: String, unlis
   return Error("invalid URL path: ${to}") if !Marqraft.Document.urlPath?(to)
   return Error("the home page is not a collection") if from == "/" || to == "/"
   return Error("${to} is inside ${from}") if to.startsWith?(from)
-  let source = site.pages.find { |item| pagePath(item) == from && !item.generated? }
-  return Error("no page at ${from}") if !source.set?
-  let sourceId = source.try.id
-  let node = findNode(stripGenerated(site.navigation, generatedIds(site)), sourceId)
-  return Error("${from} is not in the navigation") if !node.set?
-  let ids = subtreeIds(node.try)
+  let source = site.pages.find { |item| pagePath(item) == from && !item.generated? }.to(Result, "no page at ${from}").try
+  let sourceId = source.id
+  let node = findNode(stripGenerated(site.navigation, generatedIds(site)), sourceId).to(Result, "${from} is not in the navigation").try
+  let ids = subtreeIds(node)
   let members = pagesOf(site, ids).try
   let outside = members.map { |item| Marqraft.Theme.pathOf(item) }.reject { |path| path.startsWith?(from) }
   return Error("${outside.first.or("")} is not under ${from}; only a subtree under one path can be copied") if !outside.empty?
@@ -97,7 +95,7 @@ foul copyCollection(root: String, from: String, to: String, title: String, unlis
     return Error("destination already exists: ${file}") if FS.File.file?(root + "/" + file)
     Marqraft.Store.write(root, file, text).try
   end
-  let copiedNode = renameNode(node.try, renamed)
+  let copiedNode = renameNode(node, renamed)
   let authoredTree = stripGenerated(site.navigation, generatedIds(site))
   saveTree(root, withCopy(authoredTree, sourceId, copiedNode, unlist), homeId(site.pages)).try
   let copied = Marqraft.Project.load(root).try

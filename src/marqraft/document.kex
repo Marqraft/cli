@@ -1,6 +1,7 @@
 module Marqraft.Document
 
 using Digest
+using URI
 
 record Page do
   file : String

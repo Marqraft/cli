@@ -53,7 +53,7 @@ end
 
 let validateMenus(entries: [(String, Any)], declared: [String], pages: [Page]) -> Void or! String do
   return Ok(()) if entries.empty?
-  let (id, value) = entries.first.try
+  let (id, value) = entries.first.to(Result, "no entries left").try
   return Error("unknown menu: ${id}") if !declared.contains?(id)
   let items = Marqraft.Data.list(value).try
   return Error("menu ${id} has more than 50 items") if items.count > 50

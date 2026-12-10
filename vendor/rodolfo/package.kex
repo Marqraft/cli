@@ -1,5 +1,6 @@
 package "rodolfo" do
   version("0.2.0")
-  kex(">= 0.4.0-beta.3")
+  description("A tiny Kemal- and Sinatra-inspired web framework for Kex")
+  kex(">= 0.4.0-beta.5")
   license("MIT")
 end

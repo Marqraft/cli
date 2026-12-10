@@ -26,7 +26,7 @@ jobs:
 
       - name: Install Kex and Tey
         env:
-          KEX_VERSION: 0.4.0-rc.4
+          KEX_VERSION: 0.4.0-rc.5
         run: |
           curl -fsSL "https://raw.githubusercontent.com/kexhq/kex/v$KEX_VERSION/install.sh" | sh -s -- --kex "$KEX_VERSION"
           echo "$HOME/.local/share/tey/dist/bin" >> "$GITHUB_PATH"

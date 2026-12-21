@@ -222,7 +222,7 @@ foul compilerVersion -> String do
     Just(known) => return known
     None => ()
   end
-  let version = match Process.run(compiler, ["--version"], 10000) do
+  let version = match System.run(compiler, ["--version"], 10000) do
     Ok(ran) => ran.stdout.trim
     Error(_) => ""
   end
@@ -490,7 +490,7 @@ foul loadTemplate(root: String, source: String, digest: String) -> Kex.LoadedMod
   let file = templateFile(digest)
   if !FS.File.file?(cache + "/Kex.${templateModule(digest)}.beam")
     Marqraft.Store.write(root, "${directory}/${file}.kex", templateSource(source, digest)).try
-    let compilation = Process.run(compiler, ["--compile", "-o", cache, "${cache}/${file}.kex"], 60000).try
+    let compilation = System.run(compiler, ["--compile", "-o", cache, "${cache}/${file}.kex"], 60000).try
     # With this block ending in the conditional return, the first render
     # returned None instead of a Result; keep a statement after the check.
     let failed = compilation.exitCode != 0

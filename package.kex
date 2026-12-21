@@ -1,14 +1,12 @@
 package "marqraft-cli" do
   version("0.1.0")
   description("A local, file-based CMS and static site generator")
-  kex(">= 0.4.0-beta.2")
+  kex(">= 0.4.0-rc.6")
 
   # Project commands, run as "tey NAME" and listed by "tey help":
   # command("bench", run: "script/bench.kex", description: "Run the benchmarks")
 
-  entrypoint("src/main.kex")
-
-  target("marq", entrypoint: "src/main.kex")
+  target("marq", entrypoint: "src/main.kex", default: true)
   tey("rodolfo", path: "vendor/rodolfo")
   tey("markdown", git: "https://github.com/kexhq/markdown", tag: "~> 0.1")
 end

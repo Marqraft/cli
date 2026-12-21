@@ -195,7 +195,7 @@ foul run("claude", provider, request, model) do
   let chosen = model == "" then [] else ["--model", model]
   let arguments = ["-p", request.prompt, "--output-format", "json", "--system-prompt", request.system,
     "--tools", "", "--strict-mcp-config", "--safe-mode", "--no-session-persistence"] + chosen
-  let result = Process.run(provider.command, arguments).try
+  let result = System.run(provider.command, arguments).try
   let envelope = match Marqraft.Data.decode(result.stdout) do
     Ok(value) => Marqraft.Data.object(value).or({})
     Error(_) => {}
@@ -209,7 +209,7 @@ end
 # standard output.
 foul run("command", provider, request, model) do
   let arguments = provider.args.map { |argument| argument.replace("{model}", model).replace("{system}", request.system).replace("{prompt}", request.prompt) }
-  let result = Process.run(provider.command, arguments).try
+  let result = System.run(provider.command, arguments).try
   return Error("${provider.name} failed: ${firstLine(result.stderr + result.stdout)}") if result.exitCode != 0
   return Ok(result.stdout)
 end
@@ -254,7 +254,7 @@ foul available?(provider: Provider) -> Bool do
   let known: Process.Shared<Bool> = Process.Shared.named("marqraft_assistant:${provider.command}")
   let answer: Bool? = known.get
   return answer.or(false) if answer.set?
-  let found = Process.run(provider.command, ["--version"]).ok?
+  let found = System.run(provider.command, ["--version"]).ok?
   known.put(found)
   return found
 end

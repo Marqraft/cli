@@ -7,7 +7,7 @@ describe "filesystem persistence" do
     assert(!Marqraft.Store.safePath(root, "../outside").ok?)
     assert(!Marqraft.Store.safePath(root, "/absolute").ok?)
     assert(Marqraft.Store.safePath(root, "file0.md").ok?)
-    assert(Process.run("ln", ["-s", FS.Directory.temporary, root + "/escape"]).try.exitCode == 0)
+    assert(System.run("ln", ["-s", FS.Directory.temporary, root + "/escape"]).try.exitCode == 0)
     assert(!Marqraft.Store.safePath(root, "escape/outside.md").ok?)
   end
   it "preserves stable identity and rejects stale writes and path collisions" do

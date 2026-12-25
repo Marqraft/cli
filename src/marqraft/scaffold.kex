@@ -31,7 +31,9 @@ foul create(directory: String, theme: String) -> Void or! String do
   }
   files.entries.each do |entry|
     let (path, source) = entry
-    Marqraft.Store.write(root, path, source).try
+    if let Error(why) = Marqraft.Store.write(root, path, source)
+      return Error(why)
+    end
   end
   IO.printLine("Created ${directory}. Run marq dev ${directory}")
   return Ok(())
@@ -49,7 +51,9 @@ foul eject(directory: String) -> String or! String do
   return Error("${destination} already exists") if FS.File.file?(target) || FS.Directory.directory?(target)
   Marqraft.Builtin.files(name).entries.each do |entry|
     let (path, source) = entry
-    Marqraft.Store.write(root, destination + "/" + path, source).try
+    if let Error(why) = Marqraft.Store.write(root, destination + "/" + path, source)
+      return Error(why)
+    end
   end
   Marqraft.Store.write(root, "marqraft.jsonc", Marqraft.Data.pretty(config.put("theme", "./" + destination))).try
   return Ok(destination)

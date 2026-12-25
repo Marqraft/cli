@@ -55,8 +55,15 @@ let validateRegistry(theme: {String: Any}) -> Void or! String do
 end
 
 foul editorTheme(root: String, theme: {String: Any}) -> {String: Any} or! String do
-  let results = Marqraft.Data.list(theme.get("blocks").or([])).try.map { |block| editorBlock(root, block) }
-  return Ok(theme.put("blocks", results.map { |result| result.try }))
+  # `.try` in a block would make the block answer a result, and the editor
+  # would get each block as null; return the first failure from the loop.
+  let blocks = Marqraft.Data.list(theme.get("blocks").or([])).try.map do |block|
+    match editorBlock(root, block) do
+      Ok(ready) => ready
+      Error(why) => return Error(why)
+    end
+  end
+  return Ok(theme.put("blocks", blocks))
 end
 
 # Pre-renders a block's template chrome with default settings, so the editor

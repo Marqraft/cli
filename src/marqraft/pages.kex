@@ -93,7 +93,9 @@ foul copyCollection(root: String, from: String, to: String, title: String, unlis
     let (path, text) = pair
     let file = path == "/" then "content/index.md" else "content${path}index.md"
     return Error("destination already exists: ${file}") if FS.File.file?(root + "/" + file)
-    Marqraft.Store.write(root, file, text).try
+    if let Error(why) = Marqraft.Store.write(root, file, text)
+      return Error(why)
+    end
   end
   let copiedNode = renameNode(node, renamed)
   let authoredTree = stripGenerated(site.navigation, generatedIds(site))

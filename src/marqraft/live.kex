@@ -12,7 +12,7 @@ module Marqraft.Live
 # WebSocket.
 
 using Marqraft.Project, only: [Site]
-using Net.HTTP.WebSocket, only: [Connection, Message, Text, BinaryMessage, CloseMessage]
+using Net.HTTP.WebSocket, only: [Connection, Message, TextMessage, BinaryMessage, CloseMessage]
 
 # Every open editor, and the pages being edited together.
 #
@@ -62,7 +62,7 @@ serving Hub do
     let saver = new.savers.get(page).or("") == id
     match @sockets.get(id) do
       Just(socket) => do
-        let _ = deliver(socket, Text("{\"type\":\"joined\",\"seed\":${seed},\"saver\":${saver},\"instance\":${number}}"))
+        let _ = deliver(socket, TextMessage("{\"type\":\"joined\",\"seed\":${seed},\"saver\":${saver},\"instance\":${number}}"))
         new.logs.get(page).or([]).each { |frame| deliver(socket, BinaryMessage(frame)) }
       end
       None => Void
@@ -95,19 +95,19 @@ serving Hub do
     elif !page.empty? && @savers.get(page).or("") == id
       let successor = others.first.or("")
       new.savers = @savers.put(page, successor)
-      new.sockets.get(successor).map { |socket| deliver(socket, Text("{\"type\":\"saver\"}")) }
+      new.sockets.get(successor).map { |socket| deliver(socket, TextMessage("{\"type\":\"saver\"}")) }
     end
   end
 
   foul slot broadcast(text: String) -> Void do
-    new.sockets = @sockets.filter { |_, socket| deliver(socket, Text(text)) }
+    new.sockets = @sockets.filter { |_, socket| deliver(socket, TextMessage(text)) }
   end
 end
 
 let firstFree(taken: [Integer], number: Integer) -> Integer = taken.contains?(number) then firstFree(taken, number + 1) else number
 
 # Sends one message to an editor, true when it went out. Connection.send only
-# type-checks with an inline Text(...): given any other Message — a
+# type-checks with an inline TextMessage(...): given any other Message — a
 # BinaryMessage, or a value typed Message — Kex's checker resolves it to
 # another `send`. The intrinsic it wraps is unambiguous.
 foul deliver(socket: Connection, message: Message) -> Bool = Kex.Intrinsic.NetWebSocket.send(socket, message).ok?
@@ -119,7 +119,7 @@ foul serveEditor(hub: Server<Hub>, socket: Connection) -> Void do
   hub.connect(id, socket)
   loop do
     match socket.receiveMessage do
-      Ok(Text(text)) => do
+      Ok(TextMessage(text)) => do
         let message = Marqraft.Data.object(Marqraft.Data.decode(text).or({})).or({})
         if Marqraft.Data.text(message, "type", "") == "join"
           hub.enter(id, Marqraft.Data.text(message, "page", ""))

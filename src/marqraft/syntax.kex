@@ -155,7 +155,7 @@ let syntaxFor(_) = baseSyntax()
 
 # tokens accumulates newest-first; the final reverse restores source order.
 lexSource : [Char] -> CodeSyntax -> [CodeToken] -> [CodeToken]
-let lexSource(@[], _, tokens) = tokens.reverse
+let lexSource([], _, tokens) = tokens.reverse
 let lexSource(cs, syntax, tokens) do
   let (found, rest) = nextSourceToken(cs, syntax, tokens)
   return lexSource(rest, syntax, found + tokens)
@@ -163,8 +163,8 @@ end
 
 # The next token or tokens (newest-first) and the code after them.
 nextSourceToken : [Char] -> CodeSyntax -> [CodeToken] -> ([CodeToken], [Char])
-let nextSourceToken(@[], _, _) = ([], [])
-let nextSourceToken(@[c | rest], syntax, tokens) do
+let nextSourceToken([], _, _) = ([], [])
+let nextSourceToken([c | rest], syntax, tokens) do
   let cs = [c | rest]
   if c.space?
     let spaces = cs.takeWhile { |ch| ch.space? }
@@ -245,8 +245,8 @@ let lexTag(cs: [Char]) -> ([CodeToken], [Char]) do
 end
 
 tagAttributes : [Char] -> [CodeToken] -> ([CodeToken], [Char])
-let tagAttributes(@[], tokens) = (tokens, [])
-let tagAttributes(@[c | rest], tokens) do
+let tagAttributes([], tokens) = (tokens, [])
+let tagAttributes([c | rest], tokens) do
   let cs = [c | rest]
   return ([sourceToken("punct", [c])] + tokens, rest) if c == '>'
   return ([sourceToken("punct", cs.take(2))] + tokens, cs.drop(2)) if startsWithText(cs, "/>")
@@ -276,16 +276,16 @@ let blockLength(cs: [Char], opened: Integer, close: String) -> Integer do
 end
 
 closerEnd : [Char] -> String -> Integer -> Integer
-let closerEnd(@[], _, at) = at
-let closerEnd(@[c | rest], close, at) do
+let closerEnd([], _, at) = at
+let closerEnd([c | rest], close, at) do
   return startsWithText([c | rest], close) then at + close.count else closerEnd(rest, close, at + 1)
 end
 
 # The length of a string from its opening quote (already counted in `at`)
 # through the closing one; backslash escapes are skipped whole.
 quotedLength : [Char] -> Char -> Integer -> Integer
-let quotedLength(@[], _, at) = at
-let quotedLength(@[c | rest], quote, at) do
+let quotedLength([], _, at) = at
+let quotedLength([c | rest], quote, at) do
   return at + 1 if c == quote
   return quotedLength(rest.drop(1), quote, at + 2) if c == '\\' && !rest.empty?
   return quotedLength(rest, quote, at + 1)
@@ -306,8 +306,8 @@ end
 
 # The index of the block comment opener the code starts with, or -1.
 openerIndex : [String] -> [Char] -> Integer -> Integer
-let openerIndex(@[], _, _) = -1
-let openerIndex(@[open | others], cs, index) do
+let openerIndex([], _, _) = -1
+let openerIndex([open | others], cs, index) do
   return startsWithText(cs, open) then index else openerIndex(others, cs, index + 1)
 end
 

@@ -114,7 +114,7 @@ describe "collections" do
     Marqraft.Pages.save(root, tutorial.id, tutorial.revision, tutorial.source.replace("draft: false", "draft: false\nversion: \"0.4\"")).try
     Marqraft.Pages.save(root, pinned.id, pinned.revision, pinned.source.replace("draft: true", "draft: true\nversion: \"0.3\"")).try
     let loaded = Marqraft.Project.load(root).try
-    let render = { |id| Marqraft.Theme.render(loaded, Marqraft.Project.page(loaded, id).try, true).try }
+    let render = { |id| Marqraft.Theme.render(loaded, Marqraft.Project.page(loaded, id).try, true) }
     assert(render(tutorial.id).try.contains?("<p class=\"version\">0.4</p>"))
     assert(render(chapter.id).try.contains?("<p class=\"version\">0.4</p>"))
     assert(render(pinned.id).try.contains?("<p class=\"version\">0.3</p>"))

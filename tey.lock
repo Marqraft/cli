@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "workspace": {"members": {"marqraft-cli": "."}, "manifest_fingerprint": "d35ef6110840aede6fd5da74ec34bc0879a624609a543a3b0d6f80dcc2348bad"},
-  "toolchain": {"kex": "0.4.0", "kex_requirement": ">= 0.4.0-beta.2", "otp": 29, "otp_requirement": ""},
+  "workspace": {"members": {"marqraft-cli": "."}, "manifest_fingerprint": "991a4e210847f8373787040a2aa7331a6913a326f4a57c55c84059f29a246e09"},
+  "toolchain": {"kex": "0.4.0", "kex_requirement": ">= 0.4.0", "otp": 29, "otp_requirement": ""},
   "packages": {
     "markdown": {"version": "0.1.8", "source": "git", "git": "https://github.com/kexhq/markdown", "resolved": "v0.1.8", "commit": "05cee91c4b9c6c0778c5b152dd52b02138c168c4", "subdir": ".", "path": "", "sha256": "5e9a755e816ad47af10284a74b7d892ccc34910172c484bcaf6e8a2e837ed5cc", "groups": [], "dependencies": [], "plugins": {}, "workspace": false},
     "marqraft-cli": {"version": "0.1.0", "source": "workspace", "git": "", "resolved": "", "commit": "", "subdir": "", "path": ".", "sha256": "", "groups": [], "dependencies": ["rodolfo", "markdown"], "plugins": {}, "workspace": true},
